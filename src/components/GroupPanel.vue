@@ -4,9 +4,10 @@ import { ElMessage, ElButton } from 'element-plus'
 import { Save, Trash2, Plus, Loader, Play } from 'lucide-vue-next'
 import { Select, Option, Input, Row, Col } from 'tdesign-vue-next'
 import service from '@/utils/requist'
-import {Vue3Lottie} from 'vue3-lottie'
+import { Vue3Lottie } from 'vue3-lottie'
 import loadingAnimation from '@/assets/lottie/loading.json'
 import { useUserStore } from '@/stores/user'
+import { useRoleGroupViewStore } from '@/stores/roleGroupView'
 const props = defineProps({
   environment: {
     type: Object,
@@ -16,6 +17,7 @@ const props = defineProps({
 
 const emit = defineEmits(['session-created'])
 const { user } = useUserStore()
+const roleGroupViewStore = useRoleGroupViewStore()
 const user_id = computed(() => user?.user_id)
 const isLoading = ref(false)
 const saveLoading = ref(false)
@@ -189,10 +191,12 @@ async function handleRunGroup(group) {
     session.session_id = response.data
 
     const roleGroupViewResponse = await service.get(`/session/group-view/${session.session_id}`)
-    
+
+    // Store roleGroupView data to store
+    roleGroupViewStore.setData(roleGroupViewResponse.data)
+
     const sessionData = {
       session: session,
-      roleGroupView: roleGroupViewResponse.data,
     }
 
     emit('session-created', sessionData)
@@ -230,7 +234,13 @@ onMounted(async () => {
       v-if="isLoading"
       style="width: 100%; height: 100%; display: flex; justify-content: center; align-items: center"
     >
-      <Vue3Lottie :animationData="loadingAnimation" :loop="true" :speed="3" :height="50" :width="50" />
+      <Vue3Lottie
+        :animationData="loadingAnimation"
+        :loop="true"
+        :speed="3"
+        :height="50"
+        :width="50"
+      />
     </div>
     <div v-else class="group-content">
       <div class="system-prompt-header">

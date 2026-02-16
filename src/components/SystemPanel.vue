@@ -13,15 +13,13 @@ import {
 } from '@/components/ai-elements/queue'
 import {
   Trash2,
-  Edit,
-  Plus,
   MessageSquareQuote,
   ChevronsLeftRightEllipsis,
   BookUser,
   Brain,
   Users,
   Settings,
-  User
+  User,
 } from 'lucide-vue-next'
 import { computed, ref, onMounted } from 'vue'
 import { ElDialog, ElButton, ElInput, ElMessage } from 'element-plus'
@@ -37,6 +35,7 @@ import UserPanel from './UserPanel.vue'
 import { useMessagesStore } from '@/stores/messages'
 import { useSessionStore } from '@/stores/session'
 import { useLoadingStore } from '@/stores/loading'
+import { useRoleGroupViewStore } from '@/stores/roleGroupView'
 import { Vue3Lottie } from 'vue3-lottie'
 import loadingAnimation from '@/assets/lottie/loading.json'
 import { useUserStore } from '@/stores/user'
@@ -44,9 +43,10 @@ import { useUserStore } from '@/stores/user'
 const messagesStore = useMessagesStore()
 const sessionStore = useSessionStore()
 const loadingStore = useLoadingStore()
+const roleGroupViewStore = useRoleGroupViewStore()
 const sessions = ref([])
 const activatedSessionId = computed(() => sessionStore.activatedSessionId)
-const roleGroupView = ref(null)
+const roleGroupView = computed(() => roleGroupViewStore.data)
 const tabsValue = ref('environment-panel')
 // Environment tabs state
 const environmentTabs = ref([])
@@ -60,7 +60,7 @@ async function loadSessionDetail(sessionId) {
     loadingStore.setLoading(true)
     sessionStore.setActivatedSessionId(sessionId)
     const detailRes = await service.get(`/session/role-group-and-message/${sessionId}`)
-    roleGroupView.value = detailRes.data.group_view
+    roleGroupViewStore.setData(detailRes.data.group_view)
     messagesStore.setTurns(detailRes.data.message_list)
   } catch (error) {
     console.error('Failed to load session detail:', error)
@@ -77,14 +77,7 @@ function handlerChange(value) {
 function handleSessionCreated(sessionData) {
   sessions.value = [sessionData.session, ...sessions.value]
   sessionStore.setActivatedSessionId(sessionData.session.session_id)
-  roleGroupView.value = sessionData.roleGroupView
-  showPromptDialog.value = false
-}
-
-function handleRemoveRole(id) {
-  if (roleGroupView.value) {
-    roleGroupView.value.roles = roleGroupView.value.roles.filter((role) => role.role_id !== id)
-  }
+  showSettingDialog.value = false
 }
 
 function handleRemoveGame(id) {
@@ -96,62 +89,12 @@ const hasSessions = computed(() => sessions.value.length > 0)
 const hasContent = computed(() => hasRoles.value || hasSessions.value)
 
 // 编辑状态
-const showPromptDialog = ref(false)
-const showRoleDialog = ref(false)
-const showAddRoleDialog = ref(false)
-const editingRole = ref(null)
+const showSettingDialog = ref(false)
 const editingPrompt = ref('')
-const newRole = ref({
-  id: '',
-  name: '',
-  description: '',
-  llm_model: 'gpt-4',
-  purpose: '',
-})
 
 function openPromptDialog() {
   editingPrompt.value = roleGroupView.value?.system_prompt || ''
-  showPromptDialog.value = true
-}
-
-function openRoleDialog(role) {
-  editingRole.value = { ...role }
-  showRoleDialog.value = true
-}
-
-function saveRole() {
-  const index = roleGroupView.value.roles.findIndex((r) => r.role_id === editingRole.value.role_id)
-  if (index !== -1) {
-    roleGroupView.value.roles[index] = { ...editingRole.value }
-  }
-  showRoleDialog.value = false
-}
-
-function handleAddRole() {
-  newRole.value = {
-    id: `role-${Date.now()}`,
-    name: '',
-    description: '',
-  }
-  showAddRoleDialog.value = true
-}
-
-function saveNewRole() {
-  if (newRole.value.name) {
-    const newRoleData = {
-      role_id: newRole.value.id,
-      role_name: newRole.value.name,
-      role_design: newRole.value.description || 'Role description',
-      model_id: 1,
-      speak_order: null,
-      as_someone: null,
-      target: null,
-    }
-    if (roleGroupView.value) {
-      roleGroupView.value.roles.push(newRoleData)
-    }
-    showAddRoleDialog.value = false
-  }
+  showSettingDialog.value = true
 }
 
 function handleAddEnvironmentTab() {
@@ -262,20 +205,20 @@ onMounted(async () => {
                 </QueueItemContent>
 
                 <QueueItemActions>
-                  <QueueItemAction
+                  <!-- <QueueItemAction
                     aria-label="Edit role"
                     title="Edit role"
                     @click.stop="openRoleDialog(role)"
                   >
                     <Edit :size="12" />
-                  </QueueItemAction>
-                  <QueueItemAction
+                  </QueueItemAction> -->
+                  <!-- <QueueItemAction
                     aria-label="Remove role"
                     title="Remove role"
                     @click.stop="handleRemoveRole(role.role_id)"
                   >
                     <Trash2 :size="12" />
-                  </QueueItemAction>
+                  </QueueItemAction> -->
                 </QueueItemActions>
               </div>
 
@@ -321,10 +264,10 @@ onMounted(async () => {
 
     <!-- Empty State -->
     <div v-else class="empty-state">
-      <p>No roles or sessions configured</p>
+      <p>No sessions configured</p>
     </div>
 
-    <MineDialog v-model="showPromptDialog" :width="'80%'" :height="'80%'">
+    <MineDialog v-model="showSettingDialog" :width="'80%'" :height="'80%'">
       <div class="dialog-content">
         <Tabs
           v-model="tabsValue"
@@ -379,85 +322,6 @@ onMounted(async () => {
         </Tabs>
       </div>
     </MineDialog>
-
-    <!-- Role Edit Dialog -->
-    <ElDialog v-model="showRoleDialog" title="Edit Role" width="600px">
-      <div v-if="editingRole" class="role-edit-form">
-        <div class="form-item">
-          <label>Name</label>
-          <ElInput v-model="editingRole.name" placeholder="Role name" />
-        </div>
-        <div class="form-item">
-          <label>LLM Model</label>
-          <ElInput v-model="editingRole.llm_model" placeholder="e.g., gpt-4" />
-        </div>
-        <div class="form-item">
-          <label>Character Design</label>
-          <ElInput
-            v-model="editingRole.description"
-            type="textarea"
-            :rows="5"
-            placeholder="Role character design and personality"
-          />
-        </div>
-        <div class="form-item">
-          <label>Purpose</label>
-          <ElInput
-            v-model="editingRole.purpose"
-            type="textarea"
-            :rows="3"
-            placeholder="Role purpose and goal"
-          />
-        </div>
-      </div>
-      <template #footer>
-        <ElButton @click="showRoleDialog = false">Cancel</ElButton>
-        <ElButton type="primary" @click="saveRole">Save</ElButton>
-      </template>
-    </ElDialog>
-
-    <!-- Add Role Dialog -->
-    <ElDialog v-model="showAddRoleDialog" title="Add Role" width="600px">
-      <div class="role-edit-form">
-        <div class="form-item">
-          <label>Name</label>
-          <ElInput v-model="newRole.name" placeholder="Role name" />
-        </div>
-        <div class="form-item">
-          <label>LLM Model</label>
-          <ElInput v-model="newRole.llm_model" placeholder="e.g., gpt-4" />
-        </div>
-        <div class="form-item">
-          <label>Character Design</label>
-          <ElInput
-            v-model="newRole.description"
-            type="textarea"
-            :rows="5"
-            placeholder="Role character design and personality"
-          />
-        </div>
-        <div class="form-item">
-          <label>Purpose</label>
-          <ElInput
-            v-model="newRole.purpose"
-            type="textarea"
-            :rows="3"
-            placeholder="Role purpose and goal"
-          />
-        </div>
-      </div>
-      <template #footer>
-        <ElButton @click="showAddRoleDialog = false">Cancel</ElButton>
-        <ElButton type="primary" @click="saveNewRole">Add</ElButton>
-      </template>
-    </ElDialog>
-
-    <!-- Button Area -->
-    <div class="button-area">
-      <ElButton class="action-btn" size="small" plain @click="handleAddRole">
-        <Plus :size="14" />
-      </ElButton>
-    </div>
   </div>
 </template>
 
@@ -507,30 +371,8 @@ onMounted(async () => {
   padding: 4px 8px;
 }
 
-.add-role-btn {
-  padding: 4px 8px;
-}
-
 .edit-prompt-btn {
   padding: 4px 8px;
-}
-
-.role-edit-form {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.form-item {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.form-item label {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--foreground);
 }
 
 .section-title {

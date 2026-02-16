@@ -65,6 +65,15 @@
         >
           <VenetianMask :size="16" />
         </el-button>
+        <el-button plain>
+          <EyeClosed :size="16" />
+        </el-button>
+        <el-button plain>
+          <Replace :size="16" />
+        </el-button>
+        <el-button plain>
+          <Toolbox :size="16" />
+        </el-button>
         <el-button @click="handleRun" plain type="info" v-if="!isLoading">
           <FastForward :size="16" />
         </el-button>
@@ -81,18 +90,20 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import AIElementBox from '../components/AIElementBox.vue'
 import { nanoid } from 'nanoid'
 import service from '@/utils/requist'
-import { FastForward, Square, AtSign, VenetianMask } from 'lucide-vue-next'
+import { FastForward, Square, AtSign, VenetianMask, EyeClosed, Replace, Toolbox } from 'lucide-vue-next'
 import { ElMessage } from 'element-plus'
 import { Textarea, Select, Option } from 'tdesign-vue-next'
 import { useMessagesStore } from '@/stores/messages'
 import { useLoadingStore } from '@/stores/loading'
 import { useSessionStore } from '@/stores/session'
+import { useRoleGroupViewStore } from '@/stores/roleGroupView'
 import { Vue3Lottie } from 'vue3-lottie'
 import loadingAnimation from '@/assets/lottie/loading.json'
 
 const messagesStore = useMessagesStore()
 const loadingStore = useLoadingStore()
 const sessionStore = useSessionStore()
+const roleGroupViewStore = useRoleGroupViewStore()
 const turns = computed(() => messagesStore.turns)
 const viewingTurnIndex = computed(() => messagesStore.viewingTurnIndex)
 const isLoading = ref(false)
@@ -101,15 +112,10 @@ const activeSessionId = computed(() => sessionStore.activatedSessionId)
 // Input and selection state
 const inputText = ref('')
 const selectedRoles = ref([])
-const selectionMode = ref('at') // 'at' or 'venetian'
+const selectionMode = ref(null) // 'at', 'venetian', or null (none selected)
 
-// Mock roles data - replace with actual data from your store/API
-const roles = ref([
-  { role_id: '1', role_name: 'Alice', as_someone: 'Alice' },
-  { role_id: '2', role_name: 'Bob', as_someone: 'Bob' },
-  { role_id: '3', role_name: 'Charlie', as_someone: 'Charlie' },
-  { role_id: '4', role_name: 'Diana', as_someone: 'Alice' }, // Duplicate as_someone
-])
+// Use roles from roleGroupView store
+const roles = computed(() => roleGroupViewStore.data.roles || [])
 
 // 当前解析状态
 let currentMessage = null // 当前正在处理的 message
@@ -127,13 +133,18 @@ const handleViewingTurn = (index) => {
 
 // Computed role options based on selection mode
 const roleOptions = computed(() => {
+  if (!selectionMode.value) {
+    // No mode selected - return empty array
+    return []
+  }
+
   if (selectionMode.value === 'at') {
     // At mode: show role_name directly
     return roles.value.map((role) => ({
       value: role.role_id,
       label: role.role_name,
     }))
-  } else {
+  } else if (selectionMode.value === 'venetian') {
     // Venetian mode: show as_someone, deduplicate and map
     const asSomeoneMap = new Map()
     roles.value.forEach((role) => {
@@ -150,15 +161,21 @@ const roleOptions = computed(() => {
     })
     return Array.from(asSomeoneMap.values())
   }
+
+  return []
 })
 
-// Handle mode switching
+// Handle mode switching - toggle behavior (can select one, or deselect both)
 const handleModeSwitch = (mode) => {
-  if (selectionMode.value === mode) return
-
-  // Clear selected roles when switching modes
-  selectedRoles.value = []
-  selectionMode.value = mode
+  // If clicking the same mode that's already selected, deselect it
+  if (selectionMode.value === mode) {
+    selectionMode.value = null
+    selectedRoles.value = []
+  } else {
+    // Switch to new mode, clear selections
+    selectedRoles.value = []
+    selectionMode.value = mode
+  }
 }
 
 // 正则表达式匹配标记
