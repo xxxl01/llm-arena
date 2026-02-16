@@ -32,9 +32,12 @@ const isOpen = useVModel(props, 'open', emit, {
 
 const internalDuration = ref<number | undefined>(props.duration)
 
-watch(() => props.duration, (newVal) => {
-  internalDuration.value = newVal
-})
+watch(
+  () => props.duration,
+  (newVal) => {
+    internalDuration.value = newVal
+  },
+)
 
 function updateDuration(val: number) {
   internalDuration.value = val
@@ -43,52 +46,67 @@ function updateDuration(val: number) {
 
 const hasAutoClosed = ref(false)
 const startTime = ref<number | null>(null)
+const wasStreaming = ref(false)
 
 const MS_IN_S = 1000
 const AUTO_CLOSE_DELAY = 1000
 
 // Track duration when streaming starts and ends
-watch(() => props.isStreaming, (streaming) => {
-  if (streaming) {
-    // Auto-open when streaming starts
-    isOpen.value = true
+watch(
+  () => props.isStreaming,
+  (streaming) => {
+    if (streaming) {
+      // Auto-open when streaming starts
+      isOpen.value = true
+      wasStreaming.value = true
 
-    if (startTime.value === null && props.duration === undefined) {
-      startTime.value = Date.now()
+      if (startTime.value === null && props.duration === undefined) {
+        startTime.value = Date.now()
+      }
+    } else if (startTime.value !== null) {
+      const calculatedDuration = Math.ceil((Date.now() - startTime.value) / MS_IN_S)
+      updateDuration(calculatedDuration)
+      startTime.value = null
     }
-  }
-  else if (startTime.value !== null) {
-    const calculatedDuration = Math.ceil((Date.now() - startTime.value) / MS_IN_S)
-    updateDuration(calculatedDuration)
-    startTime.value = null
-  }
-}, { immediate: true })
+  },
+  { immediate: true },
+)
 
-// Auto-close logic
-watch([() => props.isStreaming, isOpen, () => props.defaultOpen, hasAutoClosed], (_, __, onCleanup) => {
-  if (props.defaultOpen && !props.isStreaming && isOpen.value && !hasAutoClosed.value) {
-    const timer = setTimeout(() => {
-      isOpen.value = false
-      hasAutoClosed.value = true
-    }, AUTO_CLOSE_DELAY)
+// Auto-close logic - only close if it was opened due to streaming
+watch(
+  [() => props.isStreaming, isOpen, () => props.defaultOpen, hasAutoClosed, wasStreaming],
+  (_, __, onCleanup) => {
+    if (
+      props.defaultOpen &&
+      !props.isStreaming &&
+      isOpen.value &&
+      !hasAutoClosed.value &&
+      wasStreaming.value
+    ) {
+      const timer = setTimeout(() => {
+        isOpen.value = false
+        hasAutoClosed.value = true
+        wasStreaming.value = false
+      }, AUTO_CLOSE_DELAY)
 
-    onCleanup(() => clearTimeout(timer))
-  }
-}, { immediate: true })
+      onCleanup(() => clearTimeout(timer))
+    }
+  },
+  { immediate: true },
+)
 
 provide(ReasoningKey, {
   isStreaming: computed(() => props.isStreaming),
   isOpen,
-  setIsOpen: (val: boolean) => { isOpen.value = val },
+  setIsOpen: (val: boolean) => {
+    isOpen.value = val
+  },
   duration: computed(() => internalDuration.value),
 })
 </script>
 
 <template>
-  <Collapsible
-    v-model:open="isOpen"
-    :class="cn('not-prose mb-2', props.class)"
-  >
+  <Collapsible v-model:open="isOpen" :class="cn('not-prose mb-2', props.class)">
     <slot />
   </Collapsible>
 </template>

@@ -1,7 +1,9 @@
 <script setup>
 import { MessageContent, MessageResponse } from '@/components/ai-elements/message'
 import { Reasoning, ReasoningContent, ReasoningTrigger } from '@/components/ai-elements/reasoning'
-
+import ModelIcon from '@/components/ModelIcon.vue'
+import { Shimmer } from '@/components/ai-elements/shimmer'
+import { Tag } from 'tdesign-vue-next'
 defineProps({
   /*
 {
@@ -22,8 +24,23 @@ defineProps({
 <template>
   <div class="message-container">
     <div class="role-message-container">
-      <img src="@/assets/svg/deepseek.svg" style="height: 14px; width: 14px;" />
+      <model-icon :model-name="message.modelName"></model-icon>
       <div class="message-key">{{ message.role }}</div>
+      <!-- <div
+        v-if="message.asSomeone && message.asSomeone.trim() !== ''"
+        class="as-someone-tag"
+        :style="{ backgroundColor: message.color }"
+      >
+        {{ message.asSomeone }}
+      </div> -->
+      <Tag
+        v-if="message.asSomeone && message.asSomeone.trim() !== ''"
+        :color="message.color"
+        variant="light-outline"
+        size="small"
+      >
+        {{ message.asSomeone }}
+      </Tag>
     </div>
     <Reasoning
       v-if="message.from === 'assistant' && message.reasoning"
@@ -33,11 +50,18 @@ defineProps({
       <ReasoningContent :content="message.reasoning.content" class="mine-reason-content" />
     </Reasoning>
 
-    <MessageContent class="content-margin">
-      <MessageResponse v-if="message.from === 'assistant'" :content="message.content" />
-      <template v-else>
+    <MessageContent
+      v-if="!message.reasoning || !message.reasoning.isStreaming"
+      class="content-margin"
+    >
+      <template v-if="message.from === 'user'">
         {{ message.content }}
       </template>
+      <MessageResponse
+        v-else-if="message.from === 'assistant' && message.content !== ''"
+        :content="message.content"
+      />
+      <Shimmer v-else>Generating your response...</Shimmer>
     </MessageContent>
   </div>
 </template>
@@ -56,8 +80,8 @@ defineProps({
   flex-direction: row;
   justify-content: flex-start;
   align-items: center;
+  gap: 8px;
 }
-
 
 .role {
   font-size: 14px;
@@ -71,7 +95,6 @@ defineProps({
 }
 
 .message-key {
-  margin-left: 4px;
   font-size: 14px;
   line-height: 20px;
   color: #64748b;

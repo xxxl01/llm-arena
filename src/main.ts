@@ -20,11 +20,16 @@ VMdPreview.use(githubTheme, {
 import { createPinia } from 'pinia'
 import App from './App.vue'
 import router from './router'
+import * as ElementPlusIconsVue from '@element-plus/icons-vue'
+import TDesign from 'tdesign-vue-next'
+import 'tdesign-vue-next/es/style/index.css'
+import piniaPluginPersistedstate from 'pinia-plugin-persistedstate'
 
 const app = createApp(App)
 
-app.use(createPinia())
+app.use(createPinia().use(piniaPluginPersistedstate))
 app.use(router)
 app.use(ElementPlus)
+app.use(TDesign)
 app.use(VMdPreview)
 app.mount('#app')

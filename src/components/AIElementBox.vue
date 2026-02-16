@@ -5,32 +5,11 @@ import {
   ConversationEmptyState,
   ConversationScrollButton,
 } from '@/components/ai-elements/conversation'
-import {
-  Message,
-  MessageAction,
-  MessageActions,
-  MessageAttachment,
-  MessageAttachments,
-  MessageBranch,
-  MessageBranchContent,
-  MessageBranchNext,
-  MessageBranchPage,
-  MessageBranchPrevious,
-  MessageBranchSelector,
-  MessageContent,
-  MessageResponse,
-  MessageToolbar,
-} from '@/components/ai-elements/message'
-import { Reasoning, ReasoningContent, ReasoningTrigger } from '@/components/ai-elements/reasoning'
-import {
-  CopyIcon,
-  MessageSquareIcon,
-  RefreshCcwIcon,
-  ThumbsDownIcon,
-  ThumbsUpIcon,
-} from 'lucide-vue-next'
-import { ref } from 'vue'
+import { Message } from '@/components/ai-elements/message'
 import MineMessageContent from './MineMessageContent.vue'
+import { ref } from 'vue'
+import logoImage from '@/assets/img/logo.jpg'
+
 defineProps({
   messages: {
     type: Array,
@@ -82,7 +61,7 @@ function handleBranchChange(index) {
           title="No messages"
           description="Messages will appear here as the conversation progresses."
         >
-          <MessageSquareIcon class="size-6" />
+          <img :src="logoImage" alt="logo" style="width: 330px; height: 330px" />
         </ConversationEmptyState>
 
         <template v-else>

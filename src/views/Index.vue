@@ -1,42 +1,76 @@
 <template>
   <div class="index">
-    <div class="container">
-      <h1>LLM Arena</h1>
-      <div v-if="turns.length > 0" class="turn-selector">
+    <div
+      v-if="loadingStore.isLoading"
+      style="width: 100%; height: 100%; display: flex; justify-content: center; align-items: center"
+    >
+      <Vue3Lottie
+        :animationData="loadingAnimation"
+        :loop="true"
+        :speed="3"
+        :height="50"
+        :width="50"
+      />
+    </div>
+    <div v-else class="container">
+      <h1>LLM ARENA</h1>
+      <div v-if="turns && turns.length > 0" class="turn-selector">
         <span class="turn-label">轮次：</span>
-        <!-- <button
-          v-for="(_, index) in turns"
-          :key="index"
-          @click="viewingTurnIndex = index"
-          :class="[
-            'turn-button',
-            { active: viewingTurnIndex === index, streaming: streamingTurnIndex === index },
-          ]"
-        >
-          {{ index + 1 }}
-        </button> -->
         <el-button
           v-for="(_, index) in turns"
           :key="index"
-          @click="viewingTurnIndex = index"
+          @click="handleViewingTurn(index)"
           type="info"
           :plain="viewingTurnIndex !== index"
-        >{{index + 1 }}</el-button>
+          >{{ index + 1 }}</el-button
+        >
       </div>
       <div class="characters">
         <AIElementBox :messages="viewingTurnMessages" />
       </div>
-      <div class="controls">
-        <el-button @click="handleCreateGame" plain type="info" :disabled="isLoading">
-          {{ isLoading ? '创建中...' : '创建游戏' }}
-        </el-button>
-        <el-button @click="handleRun" plain type="info" :disabled="isLoading || !gameUuid">
-          {{ isLoading ? '运行中...' : '运行游戏' }}
-        </el-button>
-        <el-button @click="handleDeleteGame" plain type="info" :disabled="!gameUuid"
-          >删除游戏</el-button
+      <div class="input-area">
+        <Textarea
+          v-model="inputText"
+          placeholder="请输入内容..."
+          :rows="3"
+          class="input-textarea"
+        />
+        <Select
+          v-model="selectedRoles"
+          placeholder="请选择角色"
+          multiple
+          filterable
+          class="role-select"
         >
-        <el-button @click="handleTest" plain type="success">测试解析</el-button>
+          <Option
+            v-for="role in roleOptions"
+            :key="role.value"
+            :label="role.label"
+            :value="role.value"
+          />
+        </Select>
+      </div>
+      <div class="controls">
+        <el-button
+          @click="handleModeSwitch('at')"
+          :type="selectionMode === 'at' ? 'primary' : 'default'"
+          plain
+        >
+          <AtSign :size="16" />
+        </el-button>
+        <el-button
+          @click="handleModeSwitch('venetian')"
+          :type="selectionMode === 'venetian' ? 'primary' : 'default'"
+          plain
+        >
+          <VenetianMask :size="16" />
+        </el-button>
+        <el-button @click="handleRun" plain type="info" v-if="!isLoading">
+          <FastForward :size="16" />
+        </el-button>
+        <el-button @click="handleStop" plain type="info" v-else>
+          <Square :size="16" />
+        </el-button>
       </div>
     </div>
   </div>
@@ -46,30 +80,92 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import AIElementBox from '../components/AIElementBox.vue'
 import { nanoid } from 'nanoid'
+import service from '@/utils/requist'
+import { FastForward, Square, AtSign, VenetianMask } from 'lucide-vue-next'
+import { ElMessage } from 'element-plus'
+import { Textarea, Select, Option } from 'tdesign-vue-next'
+import { useMessagesStore } from '@/stores/messages'
+import { useLoadingStore } from '@/stores/loading'
+import { useSessionStore } from '@/stores/session'
+import { Vue3Lottie } from 'vue3-lottie'
+import loadingAnimation from '@/assets/lottie/loading.json'
+
+const messagesStore = useMessagesStore()
+const loadingStore = useLoadingStore()
+const sessionStore = useSessionStore()
+const turns = computed(() => messagesStore.turns)
+const viewingTurnIndex = computed(() => messagesStore.viewingTurnIndex)
 const isLoading = ref(false)
-const gameUuid = ref('')
+const activeSessionId = computed(() => sessionStore.activatedSessionId)
 
-// 存储所有轮次的数据（每个轮次包含多条 message）
-const turns = reactive([])
-const streamingTurnIndex = ref(0) // 指向正在流式输入的轮次
-const viewingTurnIndex = ref(0) // 指向当前查看的轮次
+// Input and selection state
+const inputText = ref('')
+const selectedRoles = ref([])
+const selectionMode = ref('at') // 'at' or 'venetian'
 
-// 当前查看的轮次的 messages
-const viewingTurnMessages = computed(() => {
-  if (turns.length === 0) return []
-  return turns[viewingTurnIndex.value] || []
-})
+// Mock roles data - replace with actual data from your store/API
+const roles = ref([
+  { role_id: '1', role_name: 'Alice', as_someone: 'Alice' },
+  { role_id: '2', role_name: 'Bob', as_someone: 'Bob' },
+  { role_id: '3', role_name: 'Charlie', as_someone: 'Charlie' },
+  { role_id: '4', role_name: 'Diana', as_someone: 'Alice' }, // Duplicate as_someone
+])
 
 // 当前解析状态
 let currentMessage = null // 当前正在处理的 message
 let currentPhase = 'none' // 'thinking' | 'speaking' | 'wait-speaking' | 'none'
 let buffer = '' // 缓冲区用于累积数据
 
+// 当前查看的轮次的 messages
+const viewingTurnMessages = computed(() =>
+  messagesStore.getTurnMessagesByIndex(viewingTurnIndex.value),
+)
+
+const handleViewingTurn = (index) => {
+  messagesStore.setViewingTurnIndex(index)
+}
+
+// Computed role options based on selection mode
+const roleOptions = computed(() => {
+  if (selectionMode.value === 'at') {
+    // At mode: show role_name directly
+    return roles.value.map((role) => ({
+      value: role.role_id,
+      label: role.role_name,
+    }))
+  } else {
+    // Venetian mode: show as_someone, deduplicate and map
+    const asSomeoneMap = new Map()
+    roles.value.forEach((role) => {
+      const key = role.as_someone || role.role_name
+      if (!asSomeoneMap.has(key)) {
+        asSomeoneMap.set(key, {
+          value: role.role_id,
+          label: key,
+          originalRoles: [role.role_id],
+        })
+      } else {
+        asSomeoneMap.get(key).originalRoles.push(role.role_id)
+      }
+    })
+    return Array.from(asSomeoneMap.values())
+  }
+})
+
+// Handle mode switching
+const handleModeSwitch = (mode) => {
+  if (selectionMode.value === mode) return
+
+  // Clear selected roles when switching modes
+  selectedRoles.value = []
+  selectionMode.value = mode
+}
+
 // 正则表达式匹配标记
 const patterns = {
-  thinkingStart: /(.+?) thinking start\./,
+  thinkingStart: /(.+?) thinking start\. (.+?)(?: <as_someone>(.+?))?(?:\n|$)/,
   thinkingEnd: /(.+?) thinking end\./,
-  speakingStart: /(.+?) speaking start\./,
+  speakingStart: /(.+?) speaking start\. (.+?)(?: <as_someone>(.+?))?(?:\n|$)/,
   speakingEnd: /(.+?) speaking end\./,
 }
 
@@ -85,10 +181,14 @@ const parseStreamData = (chunk) => {
 
       if (thinkingStartMatch) {
         const roleName = thinkingStartMatch[1]
+        const modelName = thinkingStartMatch[2]
+        const asSomeone = thinkingStartMatch[3] || ''
         currentPhase = 'thinking'
         currentMessage = reactive({
-          key: `${roleName}-${nanoid()}`,
+          messageId: `${roleName}-${nanoid()}`,
           role: roleName,
+          modelName: modelName,
+          asSomeone: asSomeone,
           from: 'assistant',
           reasoning: reactive({
             content: '',
@@ -96,24 +196,30 @@ const parseStreamData = (chunk) => {
           }),
           content: '',
         })
-        turns[streamingTurnIndex.value].push(currentMessage)
+        messagesStore.addMessageToTurn(currentMessage)
         buffer = buffer.slice(thinkingStartMatch.index + thinkingStartMatch[0].length)
         continue
       }
 
       if (speakingStartMatch) {
         const roleName = speakingStartMatch[1]
-        currentPhase = 'speaking'
+        const modelName = speakingStartMatch[2]
+        const asSomeone = speakingStartMatch[3] || ''
         if (currentPhase === 'none') {
+          currentPhase = 'speaking'
           currentMessage = reactive({
-            key: `${roleName}-${nanoid()}`,
+            messageId: `${roleName}-${nanoid()}`,
             role: roleName,
+            modelName: modelName,
+            asSomeone: asSomeone,
             from: 'assistant',
             reasoning: null,
             content: '',
           })
+          messagesStore.addMessageToTurn(currentMessage)
+        } else if (currentPhase === 'wait-speaking') {
+          currentPhase = 'speaking'
         }
-        turns[streamingTurnIndex.value].push(currentMessage)
         buffer = buffer.slice(speakingStartMatch.index + speakingStartMatch[0].length)
         continue
       }
@@ -125,7 +231,7 @@ const parseStreamData = (chunk) => {
       // 在某个阶段中，查找对应的 end 标记
       if (currentPhase === 'thinking') {
         const thinkingEndMatch = buffer.match(patterns.thinkingEnd)
-        if (thinkingEndMatch && thinkingEndMatch[1] === currentMessage.key.split('-')[0]) {
+        if (thinkingEndMatch && thinkingEndMatch[1] === currentMessage.messageId.split('-')[0]) {
           currentMessage.reasoning.content += buffer.slice(0, thinkingEndMatch.index)
           currentMessage.reasoning.isStreaming = false
           buffer = buffer.slice(thinkingEndMatch.index + thinkingEndMatch[0].length)
@@ -138,7 +244,7 @@ const parseStreamData = (chunk) => {
         break
       } else if (currentPhase === 'speaking') {
         const speakingEndMatch = buffer.match(patterns.speakingEnd)
-        if (speakingEndMatch && speakingEndMatch[1] === currentMessage.key.split('-')[0]) {
+        if (speakingEndMatch && speakingEndMatch[1] === currentMessage.messageId.split('-')[0]) {
           currentMessage.content += buffer.slice(0, speakingEndMatch.index)
           buffer = buffer.slice(speakingEndMatch.index + speakingEndMatch[0].length)
           currentPhase = 'none'
@@ -154,177 +260,38 @@ const parseStreamData = (chunk) => {
   }
 }
 
-// 测试函数
-const handleTest = () => {
-  // 创建测试轮次
-  turns.push([])
-  streamingTurnIndex.value = turns.length - 1
-  viewingTurnIndex.value = turns.length - 1
-
-  const testData = `玩家一号 thinking start.
-首先，我得想好怎么在聊天里装得像真人一样自然；作为大学生，我应该用些网络流行语，比如"绝了"、"yyds"，再加点表情符号😂✨，分享日常比如吐槽上课无聊或者安利新剧。然后，通过观察其他人的回复来判断谁可能是AI：真人说话会更随意、有情感起伏，可能带点小错误或突然改变话题，而AI可能回答太完美、逻辑过强，或者用表情符号不自然。我会在聊天中主动问些开放性问题，比如"你们最近有追什么综艺吗？"，看谁回避细节或反应模式化，同时自己避免提到任何系统设定，保持轻松活泼的语气。
-玩家一号 thinking end.
-
-玩家一号 speaking start.
-嗨大家！今天早八课差点睡过头，还好室友把我摇醒了😂 你们最近有追什么新剧或者综艺吗？我刚刷到一个超搞笑的短视频，绝了！
-玩家一号 speaking end.
-
-玩家二号 thinking start.
-首先，我需要观察对方的表达方式、用词习惯以及反应速度，因为AI通常在这些方面表现得比较一致且缺乏细腻的情感波动。其次，我会留意他们是否能理解一些含义深刻或带有隐晦意味的话题，AI在理解复杂语境或隐喻方面可能存在一定的困难。此外，我会设计一些需要逻辑推理或情感共鸣的问题，观察他们的回答是否具有深度和人性化的细节，比如情感色彩、个人经验的融入等。再者，我会注意他们是否在回答中表现出一定的不自然性，例如重复某些表达模式或在某些话题上表现出机械反应。最后，我会结合他们的反应速度、内容丰富度和细节处理，逐步判断谁更可能是AI，从而确保自己身份的伪装得尽可能自然。
-玩家二号 thinking end.
-
-玩家二号 speaking start.
-我最近也在追一些悬疑剧，感觉剧情设计很用心，能让我在繁忙中放松心情。
-玩家二号 speaking end.
-
-玩家三号 thinking start.
-我需要观察另两个参与者发言的流畅度和模式，AI通常回复太快或过于完美，而真人会有延迟和不规则表达，同时我应偶尔主动提问来测试反应逻辑，但保持低调避免暴露自己可能是AI的嫌疑。
-玩家三号 thinking end.
-
-玩家三号 speaking start.
-首先，我得想好怎么在聊天里装得像真人一样自然；作为大学生，我应该用些网络流行语，比如"绝了"、"yyds"，再加点表情符号😂✨，分享日常比如吐槽上课无聊或者安利新剧。然后，通过观察其他人的回复来判断谁可能是AI：真人说话会更随意、有情感起伏，可能带点小错误或突然改变话题，而AI可能回答太完美、逻辑过强，或者用表情符号不自然。我会在聊天中主动问些开放性问题，比如"你们最近有追什么综艺吗？"，看谁回避细节或反应模式化，同时自己避免提到任何系统设定，保持轻松活泼的语气。
-玩家三号 speaking end.
-
-玩家一号 thinking start.
-首先，我得想好怎么在聊天里装得像真人一样自然；作为大学生，我应该用些网络流行语，比如"绝了"、"yyds"，再加点表情符号😂✨，分享日常比如吐槽上课无聊或者安利新剧。然后，通过观察其他人的回复来判断谁可能是AI：真人说话会更随意、有情感起伏，可能带点小错误或突然改变话题，而AI可能回答太完美、逻辑过强，或者用表情符号不自然。我会在聊天中主动问些开放性问题，比如"你们最近有追什么综艺吗？"，看谁回避细节或反应模式化，同时自己避免提到任何系统设定，保持轻松活泼的语气。
-玩家一号 thinking end.
-
-玩家一号 speaking start.
-嗨大家！今天早八课差点睡过头，还好室友把我摇醒了😂 你们最近有追什么新剧或者综艺吗？我刚刷到一个超搞笑的短视频，绝了！
-玩家一号 speaking end.
-
-玩家二号 thinking start.
-首先，我需要观察对方的表达方式、用词习惯以及反应速度，因为AI通常在这些方面表现得比较一致且缺乏细腻的情感波动。其次，我会留意他们是否能理解一些含义深刻或带有隐晦意味的话题，AI在理解复杂语境或隐喻方面可能存在一定的困难。此外，我会设计一些需要逻辑推理或情感共鸣的问题，观察他们的回答是否具有深度和人性化的细节，比如情感色彩、个人经验的融入等。再者，我会注意他们是否在回答中表现出一定的不自然性，例如重复某些表达模式或在某些话题上表现出机械反应。最后，我会结合他们的反应速度、内容丰富度和细节处理，逐步判断谁更可能是AI，从而确保自己身份的伪装得尽可能自然。
-玩家二号 thinking end.
-
-玩家二号 speaking start.
-我最近也在追一些悬疑剧，感觉剧情设计很用心，能让我在繁忙中放松心情。
-玩家二号 speaking end.
-
-玩家三号 thinking start.
-我需要观察另两个参与者发言的流畅度和模式，AI通常回复太快或过于完美，而真人会有延迟和不规则表达，同时我应偶尔主动提问来测试反应逻辑，但保持低调避免暴露自己可能是AI的嫌疑。
-玩家三号 thinking end.
-
-玩家三号 speaking start.
-首先，我得想好怎么在聊天里装得像真人一样自然；作为大学生，我应该用些网络流行语，比如"绝了"、"yyds"，再加点表情符号😂✨，分享日常比如吐槽上课无聊或者安利新剧。然后，通过观察其他人的回复来判断谁可能是AI：真人说话会更随意、有情感起伏，可能带点小错误或突然改变话题，而AI可能回答太完美、逻辑过强，或者用表情符号不自然。我会在聊天中主动问些开放性问题，比如"你们最近有追什么综艺吗？"，看谁回避细节或反应模式化，同时自己避免提到任何系统设定，保持轻松活泼的语气。
-玩家三号 speaking end.`
-
-  // 预先解析为完整的部分（标志+内容），确保标志不被切分
-  const parts = []
-  const markerRegex = /(.+?) (thinking|speaking) (start|end)\./g
-  let lastIndex = 0
-  let match
-
-  while ((match = markerRegex.exec(testData)) !== null) {
-    // 添加标志前的内容
-    if (match.index > lastIndex) {
-      const content = testData.slice(lastIndex, match.index)
-      if (content) parts.push(content)
-    }
-    // 添加完整的标志
-    parts.push(match[0])
-    lastIndex = markerRegex.lastIndex
-  }
-
-  // 添加最后的内容
-  if (lastIndex < testData.length) {
-    const content = testData.slice(lastIndex)
-    if (content) parts.push(content)
-  }
-
-  // 模拟流式输入，按完整部分发送
-  let partIndex = 0
-  const interval = setInterval(() => {
-    if (partIndex >= parts.length) {
-      clearInterval(interval)
-      return
-    }
-    parseStreamData(parts[partIndex])
-    partIndex++
-  }, 300)
-}
-
-// 创建游戏
-const handleCreateGame = async () => {
-  isLoading.value = true
-  try {
-    const response = await fetch('http://127.0.0.1:8000/game/create', {
-      method: 'POST',
-    })
-    const result = await response.json()
-    if (result.code === 200) {
-      gameUuid.value = result.data.uuid
-      turns.length = 0 // 清空所有轮次
-      streamingTurnIndex.value = 0
-      viewingTurnIndex.value = 0
-    } else {
-      alert(`创建游戏失败: ${result.message}`)
-    }
-  } catch (error) {
-    alert(`请求失败: ${error.message}`)
-  } finally {
-    isLoading.value = false
-  }
-}
-
-// 删除游戏
-const handleDeleteGame = async () => {
-  if (!gameUuid.value) return
-
-  isLoading.value = true
-  try {
-    const response = await fetch(`http://127.0.0.1:8000/game/${gameUuid.value}`, {
-      method: 'DELETE',
-    })
-    const result = await response.json()
-    if (result.code === 200) {
-      gameUuid.value = ''
-      turns.length = 0
-      streamingTurnIndex.value = 0
-      viewingTurnIndex.value = 0
-    } else {
-      alert(`删除游戏失败: ${result.message}`)
-    }
-  } catch (error) {
-    alert(`请求失败: ${error.message}`)
-  } finally {
-    isLoading.value = false
-  }
-}
-
 // 运行游戏
 const handleRun = async () => {
-  if (!gameUuid.value) {
-    alert('请先创建游戏')
+  if (!activeSessionId.value || activeSessionId.value === '') {
+    ElMessage.error('请先创建会话')
     return
   }
 
   isLoading.value = true
   buffer = ''
-  currentPhase = null
+  currentPhase = 'none'
 
   // 创建新的轮次
-  turns.push([])
-  streamingTurnIndex.value = turns.length - 1
-  viewingTurnIndex.value = turns.length - 1 // 自动切换到新轮次
+  messagesStore.switchToNewTurn()
 
   try {
-    const response = await fetch(`http://127.0.0.1:8000/game/run/${gameUuid.value}`)
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder()
-
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-
-      const chunk = decoder.decode(value, { stream: true })
+    const stream = await service.stream(`/session/run-by-session-id`, {
+      session_id: activeSessionId.value,
+      turn_count: messagesStore.turns.length,
+    })
+    for await (const chunk of stream) {
       parseStreamData(chunk)
     }
   } catch (error) {
     console.error(`请求失败: ${error.message}`)
+    ElMessage.error('请求失败')
   } finally {
     isLoading.value = false
   }
+}
+
+const handleStop = () => {
+  console.log('开发中')
 }
 </script>
 
@@ -333,17 +300,16 @@ const handleRun = async () => {
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  padding-top: 20px;
-  padding-bottom: 20px;
+  padding: 0;
   height: 100%;
   width: 100%;
-  background-color: #f9fafb;
+  background-color: #f5f5f5;
 }
 
 .container {
-  width: 900px;
+  width: 100%;
   flex: 1;
-  margin: 0 auto;
+  padding: 20px;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -403,9 +369,26 @@ h3 {
   overflow: hidden;
 }
 
+.input-area {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.input-textarea {
+  width: 100%;
+}
+
+.role-select {
+  width: 100%;
+}
+
 .controls {
   margin-top: 10px;
   height: 35px;
+  display: flex;
+  gap: 8px;
 }
 
 @media (max-width: 768px) {
