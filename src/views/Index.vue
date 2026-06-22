@@ -63,7 +63,13 @@
           :type="selectionMode === 'venetian' ? 'primary' : 'default'"
           plain
         >
-          <VenetianMask :size="16" />
+          <HatGlasses :size="16" />
+        </el-button>
+        <el-button plain>
+          <Drama :size="16" />
+        </el-button>
+        <el-button plain @click="messagesStore.switchToNewTurn()">
+          <MessageSquarePlus :size="16" />
         </el-button>
         <el-button plain>
           <EyeClosed :size="16" />
@@ -90,7 +96,18 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import AIElementBox from '../components/AIElementBox.vue'
 import { nanoid } from 'nanoid'
 import service from '@/utils/requist'
-import { FastForward, Square, AtSign, VenetianMask, EyeClosed, Replace, Toolbox } from 'lucide-vue-next'
+import {
+  FastForward,
+  Square,
+  AtSign,
+  VenetianMask,
+  MessageSquarePlus,
+  Drama,
+  HatGlasses,
+  EyeClosed,
+  Replace,
+  Toolbox,
+} from 'lucide-vue-next'
 import { ElMessage } from 'element-plus'
 import { Textarea, Select, Option } from 'tdesign-vue-next'
 import { useMessagesStore } from '@/stores/messages'
@@ -116,6 +133,9 @@ const selectionMode = ref(null) // 'at', 'venetian', or null (none selected)
 
 // Use roles from roleGroupView store
 const roles = computed(() => roleGroupViewStore.data.roles || [])
+
+// Venetian mode map for deduplication
+const asSomeoneMap = ref(new Map())
 
 // 当前解析状态
 let currentMessage = null // 当前正在处理的 message
@@ -146,20 +166,20 @@ const roleOptions = computed(() => {
     }))
   } else if (selectionMode.value === 'venetian') {
     // Venetian mode: show as_someone, deduplicate and map
-    const asSomeoneMap = new Map()
+    asSomeoneMap.value.clear()
     roles.value.forEach((role) => {
       const key = role.as_someone || role.role_name
-      if (!asSomeoneMap.has(key)) {
-        asSomeoneMap.set(key, {
-          value: role.role_id,
+      if (!asSomeoneMap.value.has(key)) {
+        asSomeoneMap.value.set(key, {
+          value: key,
           label: key,
           originalRoles: [role.role_id],
         })
       } else {
-        asSomeoneMap.get(key).originalRoles.push(role.role_id)
+        asSomeoneMap.value.get(key).originalRoles.push(role.role_id)
       }
     })
-    return Array.from(asSomeoneMap.values())
+    return Array.from(asSomeoneMap.value.values())
   }
 
   return []
@@ -287,15 +307,35 @@ const handleRun = async () => {
   isLoading.value = true
   buffer = ''
   currentPhase = 'none'
+  currentMessage = null
 
-  // 创建新的轮次
-  messagesStore.switchToNewTurn()
+  // 准备请求数据
+  const requestData = {
+    session_id: activeSessionId.value,
+    turn_count: messagesStore.turns.length,
+  }
+
+  // 检查输入框是否为空，不是空就要把内容发送到后端
+  if (inputText.value && inputText.value.trim()) {
+    requestData.user_input = inputText.value.trim()
+  }
+
+  // 根据 selectionMode 处理 role_ids_of_speakers
+  if (selectionMode.value === 'at') {
+    // at 模式：直接使用选中的角色 id
+    requestData.role_ids_of_speakers = selectedRoles.value
+  } else if (selectionMode.value === 'venetian') {
+    // venetian 模式：将选中的 assomeone 映射成 id 列表
+    requestData.role_ids_of_speakers = selectedRoles.value
+      .map((key) => {
+        const roleData = asSomeoneMap.value.get(key)
+        return roleData ? roleData.originalRoles : []
+      })
+      .flat()
+  }
 
   try {
-    const stream = await service.stream(`/session/run-by-session-id`, {
-      session_id: activeSessionId.value,
-      turn_count: messagesStore.turns.length,
-    })
+    const stream = await service.stream(`/session/run-by-session-id`, requestData)
     for await (const chunk of stream) {
       parseStreamData(chunk)
     }

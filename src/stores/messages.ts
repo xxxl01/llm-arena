@@ -85,7 +85,9 @@ export const useMessagesStore = defineStore('messages', () => {
         return message
       }),
     }))
-    setViewingTurnIndex(turns.value.length - 1)
+    const lastIndex = turns.value.length - 1
+    setViewingTurnIndex(lastIndex)
+    setStreamingTurnIndex(lastIndex)
   }
 
   function addMessage(message: Message) {
@@ -157,6 +159,10 @@ export const useMessagesStore = defineStore('messages', () => {
     viewingTurnIndex.value = index
   }
 
+  function setStreamingTurnIndex(index: number) {
+    streamingTurnIndex.value = index
+  }
+
   return {
     turns,
     streamingTurnIndex,
@@ -171,5 +177,6 @@ export const useMessagesStore = defineStore('messages', () => {
     addMessageToTurn,
     getTurnMessagesByIndex,
     setViewingTurnIndex,
+    setStreamingTurnIndex,
   }
 })
